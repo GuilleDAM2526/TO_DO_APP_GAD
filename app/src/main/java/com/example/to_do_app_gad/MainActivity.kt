@@ -1,9 +1,17 @@
 package com.example.to_do_app_gad
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresPermission
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.constraintlayout.compose.Dimension
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -31,47 +42,43 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.to_do_app_gad.ui.theme.TO_DO_APP_GADTheme
 
-// Colores globales personalizados para la aplicación
 val colorGatoOscuro = Color(0xFF6A6468)
 val colorGatoClaro = Color(0xFFADADB0)
 
-// Actividad principal de la aplicación Android
 class MainActivity : ComponentActivity() {
+
+    private val CHANNEL_ID = "canal_inactividad"
+
+    @SuppressLint("MissingPermission")
+    private val requestPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
+            if (isGranted) showNotification()
+        }
+    @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Habilita el diseño de pantalla completa (edge-to-edge)
         enableEdgeToEdge()
 
-        // Contenido principal de la interfaz usando Jetpack Compose
-        setContent {
-            // Estado global para controlar si el tema oscuro está activado o no
-            var temaOscuro by remember { mutableStateOf(false) }
+        createNotificationChannel()
 
-            // Estado global para el color del texto de las tareas (por defecto el gris oscuro)
+        setContent {
+            var temaOscuro by remember { mutableStateOf(false) }
             var colorTextoTarea by remember { mutableStateOf(colorGatoOscuro) }
 
-            // Aplicación del tema visual principal de Material 3
             TO_DO_APP_GADTheme(darkTheme = temaOscuro) {
-
-                // Contenedor general que ocupa toda la pantalla con color de fondo adaptativo
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = if (temaOscuro) Color(0xFF1E1E1E) else Color(0xFFFAFAFA)
                 ) {
-                    // Controlador que gestiona la pila de pantallas (navegación)
                     val navController = rememberNavController()
 
-                    // Grafa de navegación que define las rutas de la app
                     NavHost(navController = navController, startDestination = "login") {
 
-                        // Ruta 1: Pantalla de Login (Inicio)
+
                         composable("login") {
                             LoginScreen(
                                 temaOscuro = temaOscuro,
                                 onNavegarATareas = { nombre, alias ->
-                                    // Navega a la pantalla de tareas pasando nombre y alias en la URL
-                                    // popUpTo elimina el login de la pila para que al pulsar 'atrás' no se pueda volver
                                     navController.navigate("tasks/$nombre/$alias") {
                                         popUpTo("login") { inclusive = true }
                                     }
@@ -79,7 +86,6 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Ruta 2: Pantalla de Tareas recibiendo argumentos dinámicos (nombre y alias)
                         composable(
                             route = "tasks/{nombre}/{alias}",
                             arguments = listOf(
@@ -87,7 +93,6 @@ class MainActivity : ComponentActivity() {
                                 navArgument("alias") { type = NavType.StringType }
                             )
                         ) { backStackEntry ->
-                            // Captura los valores pasados como parámetros desde el login
                             val nombre = backStackEntry.arguments?.getString("nombre") ?: ""
                             val alias = backStackEntry.arguments?.getString("alias") ?: ""
 
@@ -98,8 +103,18 @@ class MainActivity : ComponentActivity() {
                                 onCambioTemaOscuro = { temaOscuro = it },
                                 colorTextoTarea = colorTextoTarea,
                                 onCambioColorTexto = { colorTextoTarea = it },
+                                // Lógica exacta del profesor aplicada al temporizador en vez de a un botón
+                                onVerificarInactividad = {
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                                        != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        showNotification()
+                                    }
+                                },
                                 onCerrarSesion = {
-                                    // Navega de vuelta al login limpiando la pantalla de tareas
                                     navController.navigate("login") {
                                         popUpTo("tasks/{nombre}/{alias}") { inclusive = true }
                                     }
@@ -111,33 +126,55 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val name = "Aviso de inactividad"
+            val descriptionText = "Muestra recordatorios cuando pasa tiempo sin añadir tareas"
+            val importance = NotificationManager.IMPORTANCE_HIGH
+            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+                description = descriptionText
+                enableVibration(true)
+                enableLights(true)
+            }
+            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    @RequiresPermission(Manifest.permission.POST_NOTIFICATIONS)
+    private fun showNotification() {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.gato)
+            .setContentTitle("Recordatorio TO-DO ⏰")
+            .setContentText("Hace rato que no añades ninguna tarea")
+            .setPriority(NotificationCompat.PRIORITY_HIGH) // 👈 IMPORTANTE
+            .setAutoCancel(true)
+
+        val manager = NotificationManagerCompat.from(this)
+        manager.notify(1, builder.build())
+    }
 }
 
-// Composable que dibuja la pantalla de inicio (Login)
 @Composable
 fun LoginScreen(
     temaOscuro: Boolean = false,
     onNavegarATareas: (String, String) -> Unit
 ) {
-    // Variables de estado local para los campos de texto y mensajes de error
     var nombre by remember { mutableStateOf("") }
     var alias by remember { mutableStateOf("") }
     var mensajeError by remember { mutableStateOf("") }
 
-    // Color de texto adaptado según el tema oscuro o claro
     val colorTexto = if (temaOscuro) Color.White else Color(0xFF212121)
 
-    // Contenedor de diseño flexible basado en restricciones
     ConstraintLayout(
         modifier = Modifier
             .fillMaxSize()
-            .systemBarsPadding() // Evita que los elementos se solapen con la barra de estado y de navegación
+            .systemBarsPadding()
             .padding(24.dp)
     ) {
-        // Creación de referencias para cada elemento visual dentro del ConstraintLayout
         val (logo, title, nameField, aliasField, errorText, continueButton) = createRefs()
 
-        // Imagen del logotipo de la app cargada desde drawable (gato.png)
         Image(
             painter = painterResource(id = R.drawable.gato),
             contentDescription = "App Logo",
@@ -149,7 +186,6 @@ fun LoginScreen(
                 }
         )
 
-        // Texto de bienvenida principal
         Text(
             text = "Bienvenido a To-Do App",
             fontSize = 24.sp,
@@ -161,12 +197,11 @@ fun LoginScreen(
             }
         )
 
-        // Campo de texto para introducir el nombre
         OutlinedTextField(
             value = nombre,
             onValueChange = {
                 nombre = it
-                mensajeError = "" // Limpia el error al empezar a escribir de nuevo
+                mensajeError = ""
             },
             label = { Text("Nombre", color = colorTexto) },
             singleLine = true,
@@ -186,12 +221,11 @@ fun LoginScreen(
                 }
         )
 
-        // Campo de texto para introducir el alias
         OutlinedTextField(
             value = alias,
             onValueChange = {
                 alias = it
-                mensajeError = "" // Limpia el error al escribir
+                mensajeError = ""
             },
             label = { Text("Alias", color = colorTexto) },
             singleLine = true,
@@ -211,7 +245,6 @@ fun LoginScreen(
                 }
         )
 
-        // Texto condicional que muestra un error si los campos están vacíos
         if (mensajeError.isNotEmpty()) {
             Text(
                 text = mensajeError,
@@ -224,7 +257,6 @@ fun LoginScreen(
             )
         }
 
-        // Botón de continuar que valida la información y ejecuta la navegación
         Button(
             onClick = {
                 if (nombre.isBlank() || alias.isBlank()) {
@@ -247,7 +279,6 @@ fun LoginScreen(
     }
 }
 
-// Composable que dibuja la pantalla principal de gestión de tareas
 @Composable
 fun TaskScreen(
     nombre: String = "Estudiante",
@@ -256,28 +287,35 @@ fun TaskScreen(
     onCambioTemaOscuro: (Boolean) -> Unit = {},
     colorTextoTarea: Color = colorGatoOscuro,
     onCambioColorTexto: (Color) -> Unit = {},
+    onVerificarInactividad: () -> Unit = {},
     onCerrarSesion: () -> Unit = {}
 ) {
-    // Estado local para el texto de la nueva tarea que se está escribiendo
     var textoTareaNueva by remember { mutableStateOf("") }
-
-    // Estado local que almacena la lista de tareas añadidas
+    var textoBusqueda by remember { mutableStateOf("") }
     var tareas by remember { mutableStateOf(listOf<String>()) }
 
-    // Estados para controlar la visibilidad del menú desplegable y del diálogo de preferencias
     var menuExpandido by remember { mutableStateOf(false) }
     var mostrarDialogoPreferencias by remember { mutableStateOf(false) }
 
-    // Estado para almacenar temporalmente la tarea que el usuario desea borrar (activa el AlertDialog)
     var tareaAEliminar by remember { mutableStateOf<String?>(null) }
 
-    // Definición de colores locales según el tema (claro u oscuro)
     val colorSuperficie = if (temaOscuro) colorGatoOscuro else colorGatoClaro
-    val colorTarjeta = if (temaOscuro) Color(0xFF4A4448) else Color(0xFFFFFFFF)
+    val colorTarjeta = if (temaOscuro) colorGatoOscuro else Color(0xFFFFFFFF)
     val colorTexto = if (temaOscuro) Color.White else Color(0xFF212121)
     val colorTextoSecundario = if (temaOscuro) colorGatoClaro else Color(0xFF616161)
 
-    // Estructura visual base de Material Design
+    val tareasFiltradas = if (textoBusqueda.isBlank()) {
+        tareas
+    } else {
+        tareas.filter { it.contains(textoBusqueda, ignoreCase = true) }
+    }
+
+
+    LaunchedEffect(tareas) {
+        kotlinx.coroutines.delay(180_000L)
+        onVerificarInactividad()
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
@@ -286,7 +324,6 @@ fun TaskScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Barra superior personalizada (Top Bar)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = colorSuperficie,
@@ -307,7 +344,6 @@ fun TaskScreen(
                         color = colorTexto
                     )
 
-                    // Menú desplegable de opciones (Preferencias y Cerrar sesión)
                     Box {
                         IconButton(onClick = { menuExpandido = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Menú", tint = colorTexto)
@@ -335,15 +371,13 @@ fun TaskScreen(
                 }
             }
 
-            // Contenedor principal con ConstraintLayout para organizar los elementos de la tarea
             ConstraintLayout(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(16.dp)
             ) {
-                val (welcomeCard, addRow, labelList, listContainer) = createRefs()
+                val (welcomeCard, searchField, addRow, labelList, listContainer) = createRefs()
 
-                // Tarjeta superior que muestra el saludo personalizado con nombre y alias
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -370,12 +404,34 @@ fun TaskScreen(
                     }
                 }
 
-                // Fila que contiene el campo de texto para nueva tarea y el botón "Añadir"
+                OutlinedTextField(
+                    value = textoBusqueda,
+                    onValueChange = { textoBusqueda = it },
+                    label = { Text("Buscar tarea", color = colorTexto) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar", tint = colorTexto) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colorGatoOscuro,
+                        unfocusedBorderColor = colorGatoClaro,
+                        focusedLabelColor = colorTexto,
+                        unfocusedLabelColor = colorTexto,
+                        focusedTextColor = colorTexto,
+                        unfocusedTextColor = colorTexto
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .constrainAs(searchField) {
+                            top.linkTo(welcomeCard.bottom, margin = 12.dp)
+                            start.linkTo(parent.start)
+                            end.linkTo(parent.end)
+                        }
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .constrainAs(addRow) {
-                            top.linkTo(welcomeCard.bottom, margin = 16.dp)
+                            top.linkTo(searchField.bottom, margin = 12.dp)
                             start.linkTo(parent.start)
                             end.linkTo(parent.end)
                         },
@@ -401,7 +457,6 @@ fun TaskScreen(
 
                     Button(
                         onClick = {
-                            // Añade la tarea a la lista si no está vacía y limpia el campo
                             if (textoTareaNueva.isNotBlank()) {
                                 tareas = tareas + textoTareaNueva.trim()
                                 textoTareaNueva = ""
@@ -416,19 +471,17 @@ fun TaskScreen(
                     }
                 }
 
-                // Título de la sección de la lista con el contador de tareas
                 Text(
-                    text = "Lista de Tareas (${tareas.size})",
+                    text = "Lista de Tareas (${tareasFiltradas.size})",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     color = colorTexto,
                     modifier = Modifier.constrainAs(labelList) {
-                        top.linkTo(addRow.bottom, margin = 16.dp)
+                        top.linkTo(addRow.bottom, margin = 12.dp)
                         start.linkTo(parent.start)
                     }
                 )
 
-                // Contenedor adaptable que ocupa la parte inferior para mostrar la lista de tareas
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -440,25 +493,23 @@ fun TaskScreen(
                             height = Dimension.fillToConstraints
                         }
                 ) {
-                    if (tareas.isEmpty()) {
-                        // Mensaje cuando no hay tareas agregadas
+                    if (tareasFiltradas.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No hay tareas pendientes.\n¡Añade una arriba!",
+                                text = if (tareas.isEmpty()) "No hay tareas pendientes.\n¡Añade una arriba!" else "No se encontraron tareas coincidentes.",
                                 color = colorTextoSecundario,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
                     } else {
-                        // Lista desplazable eficiente (LazyColumn) para mostrar las tareas
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(tareas) { tarea ->
+                            items(tareasFiltradas) { tarea ->
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = CardDefaults.cardColors(containerColor = colorTarjeta),
@@ -478,7 +529,6 @@ fun TaskScreen(
                                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
 
-                                        // Icono de papelera para iniciar el borrado de la tarea
                                         IconButton(
                                             onClick = { tareaAEliminar = tarea }
                                         ) {
@@ -497,7 +547,6 @@ fun TaskScreen(
             }
         }
 
-        // Cuadro de diálogo (AlertDialog) para configurar las Preferencias
         if (mostrarDialogoPreferencias) {
             var colorSeleccionado by remember {
                 mutableStateOf(
@@ -584,7 +633,6 @@ fun TaskScreen(
             )
         }
 
-        // Cuadro de diálogo (AlertDialog) para confirmar el borrado de una tarea
         if (tareaAEliminar != null) {
             AlertDialog(
                 onDismissRequest = { tareaAEliminar = null },
@@ -593,7 +641,6 @@ fun TaskScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            // Filtra la lista eliminando la tarea seleccionada
                             tareas = tareas.filter { it != tareaAEliminar }
                             tareaAEliminar = null
                         }
@@ -611,7 +658,6 @@ fun TaskScreen(
     }
 }
 
-// Vista previa para la pantalla de inicio (Login)
 @Preview(showBackground = true, name = "Login Screen Preview")
 @Composable
 fun LoginScreenPreview() {
@@ -620,7 +666,6 @@ fun LoginScreenPreview() {
     }
 }
 
-// Vista previa para la pantalla de tareas en modo claro
 @Preview(showBackground = true, name = "Task Screen Preview")
 @Composable
 fun TaskScreenPreview() {
@@ -629,7 +674,6 @@ fun TaskScreenPreview() {
     }
 }
 
-// Vista previa para la pantalla de tareas en modo oscuro
 @Preview(
     showBackground = true,
     name = "Task Screen Dark Preview",
@@ -642,7 +686,6 @@ fun TaskScreenDarkPreview() {
     }
 }
 
-// Vista previa del flujo completo de navegación entre pantallas
 @Preview(showBackground = true, name = "App Navigation Preview")
 @Composable
 fun AppNavigationPreview() {
